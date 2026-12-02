@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * [BiliMusicRepository] 依赖的最小传输抽象。
@@ -87,6 +88,17 @@ class BiliMusicRepository internal constructor(
         context: Context,
         highQualityAudio: Flow<Boolean> = flowOf(false),
     ) : this(BiliApi(context), highQualityAudio)
+
+    /**
+     * [getVideoKind] 的**进程内记忆**（bvid → 类型），只缓存成功结果：
+     *
+     * `BiliApi` 只对匿名 GET 落盘缓存（登录态 `cacheable = false`），而搜索结果角标会按
+     * 可见行逐行请求 `view`；登录态下同一 bvid 的行滚出再滚入会重复真实请求。这里用一个
+     * 进程内小表压量：命中直接返回，失败不写入（网络恢复后仍可重试）。
+     *
+     * 上限 [VIDEO_KIND_MEMO_MAX]：超限直接清空（进程内小缓存，无需 LRU 精度）。
+     */
+    private val videoKindMemo = ConcurrentHashMap<String, VideoKind>()
 
     /**
      * 预热 buvid3（App 启动时调用可减少首次搜索的等待）。
@@ -204,10 +216,18 @@ class BiliMusicRepository internal constructor(
      *
      * 判定规则与 [getVideoCollection] 完全一致（season 优先，其次多 P，其余单集）：
      * 正常视频返回 `success(kind)`（含 [VideoKind.SINGLE]）；空 bvid / 接口失败返回 `Result.failure`。
+     *
+     * 成功结果会写入进程内记忆 [videoKindMemo]（登录态下 `view` 不落盘缓存，靠它压量）；
+     * 失败不缓存，下一次仍会真实请求（网络恢复后可重试补角标）。
      */
     override suspend fun getVideoKind(bvid: String): Result<VideoKind?> = result<VideoKind?> {
         val safeBvid = requireBvid(bvid)
-        BiliMapper.videoKind(api.getObject("/x/web-interface/view", mapOf("bvid" to safeBvid)))
+        videoKindMemo[safeBvid]?.let { return@result it }
+        val kind = BiliMapper.videoKind(api.getObject("/x/web-interface/view", mapOf("bvid" to safeBvid)))
+        // 超限直接清空：进程内小缓存，简单即可（避免无界增长）。
+        if (videoKindMemo.size >= VIDEO_KIND_MEMO_MAX) videoKindMemo.clear()
+        videoKindMemo[safeBvid] = kind
+        kind
     }
 
     // ------------------------------------------------------------ 内部实现
@@ -320,5 +340,8 @@ class BiliMusicRepository internal constructor(
 
         /** 兜底页数上限：防接口异常时无限翻页（正常 100 集也只需 4 页）。 */
         private const val MAX_SEASON_FALLBACK_PAGES = 20
+
+        /** [videoKindMemo] 容量上限：超过即清空（进程内记忆，仅用于压量）。 */
+        private const val VIDEO_KIND_MEMO_MAX = 512
     }
 }

@@ -322,6 +322,71 @@ class VideoKindMapperTest {
         assertTrue(api.gets.isEmpty())
     }
 
+    // ------------------------------------------------ 进程内记忆（登录态压量）
+
+    @Test
+    fun `getVideoKind 对同一 bvid 进程内记忆只请求一次 view`() = runBlocking {
+        val api = FakeContentApi(onGet = { _, _ -> multiPageView })
+        val repository = repo(api)
+        val first = repository.getVideoKind("BV1multip").getOrThrow()
+        val second = repository.getVideoKind("BV1multip").getOrThrow()
+        assertEquals(VideoKind.MULTI_PAGE, first)
+        assertEquals(first, second)
+        assertEquals(1, api.gets.size)
+    }
+
+    @Test
+    fun `进程内记忆的 key 使用 trim 后的 bvid`() = runBlocking {
+        val api = FakeContentApi(
+            onGet = { _, params ->
+                assertEquals("BV1trim", params["bvid"])
+                multiPageView
+            },
+        )
+        val repository = repo(api)
+        assertEquals(VideoKind.MULTI_PAGE, repository.getVideoKind("  BV1trim  ").getOrThrow())
+        assertEquals(VideoKind.MULTI_PAGE, repository.getVideoKind("BV1trim").getOrThrow())
+        assertEquals(1, api.gets.size)
+    }
+
+    @Test
+    fun `getVideoKind 失败不写入进程内记忆且可重试`() = runBlocking {
+        var calls = 0
+        val api = FakeContentApi(
+            onGet = { _, _ ->
+                calls++
+                if (calls == 1) throw AppException("B站接口错误（code=-404）", retryable = false)
+                singlePageView
+            },
+        )
+        val repository = repo(api)
+        val error = failure(repository.getVideoKind("BV1retry"))
+        assertEquals("B站接口错误（code=-404）", error.userMessage)
+        // 失败不缓存：同一 bvid 第二次仍会真实请求并成功（网络恢复后可重试补角标）。
+        assertEquals(VideoKind.SINGLE, repository.getVideoKind("BV1retry").getOrThrow())
+        assertEquals(2, api.gets.size)
+    }
+
+    @Test
+    fun `getVideoKind 对不同 bvid 各自请求一次并分别记忆`() = runBlocking {
+        val api = FakeContentApi(
+            onGet = { _, params ->
+                when (params["bvid"]) {
+                    "BV1multip" -> multiPageView
+                    "BV1single" -> singlePageView
+                    else -> error("unexpected bvid ${params["bvid"]}")
+                }
+            },
+        )
+        val repository = repo(api)
+        assertEquals(VideoKind.MULTI_PAGE, repository.getVideoKind("BV1multip").getOrThrow())
+        assertEquals(VideoKind.SINGLE, repository.getVideoKind("BV1single").getOrThrow())
+        // 再次查询：都命中记忆，不再发请求。
+        assertEquals(VideoKind.MULTI_PAGE, repository.getVideoKind("BV1multip").getOrThrow())
+        assertEquals(VideoKind.SINGLE, repository.getVideoKind("BV1single").getOrThrow())
+        assertEquals(2, api.gets.size)
+    }
+
     // ------------------------------------------------------------ 工具
 
     private fun repo(api: FakeContentApi): BiliMusicRepository = BiliMusicRepository(VideoKindFakeApi(api))
