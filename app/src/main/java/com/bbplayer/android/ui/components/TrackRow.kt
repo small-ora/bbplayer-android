@@ -1,5 +1,6 @@
 package com.bbplayer.android.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
@@ -23,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.bbplayer.android.core.Format
 import com.bbplayer.android.core.model.Track
 import com.bbplayer.android.ui.theme.BbIconSize
+import com.bbplayer.android.ui.theme.BbRadius
 import com.bbplayer.android.ui.theme.BbSpacing
 import com.bbplayer.android.ui.theme.BbType
 import com.moriafly.salt.ui.SaltTheme
@@ -40,6 +43,8 @@ fun TrackRow(
     modifier: Modifier = Modifier,
     onMoreClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** 元信息行前置小标签（如搜索结果的「合集」）；默认 null 时视觉与行为完全不变。 */
+    badge: String? = null,
 ) {
     val textColor = if (isCurrent) SaltTheme.colors.highlight else SaltTheme.colors.text
     val subColor = if (isCurrent) SaltTheme.colors.highlight else SaltTheme.colors.subText
@@ -65,13 +70,40 @@ fun TrackRow(
                 append(if (track.pageTitle.isNotBlank() && track.pageTitle != track.title) track.pageTitle else track.uploader)
                 if (track.playCount > 0) append(" · ${Format.count(track.playCount)}")
             }
-            Text(
-                text = meta.ifBlank { track.uploader },
-                color = subColor,
-                style = BbType.Caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val metaText = meta.ifBlank { track.uploader }
+            if (badge == null) {
+                Text(
+                    text = metaText,
+                    color = subColor,
+                    style = BbType.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = badge,
+                        color = SaltTheme.colors.highlight,
+                        style = BbType.Caption,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(
+                                color = SaltTheme.colors.highlight.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(BbRadius.Small),
+                            )
+                            .padding(horizontal = BbSpacing.Xs),
+                    )
+                    Spacer(Modifier.width(BbSpacing.Xs))
+                    Text(
+                        text = metaText,
+                        color = subColor,
+                        style = BbType.Caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
         Spacer(Modifier.width(8.dp))
         if (track.durationMs > 0) {
