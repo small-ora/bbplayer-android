@@ -56,7 +56,17 @@ import com.bbplayer.android.ui.theme.BbSpacing
 import com.bbplayer.android.ui.theme.BbType
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * 结果行角标预请求的「可见行」防抖时长。
+ *
+ * 只有停留可见（行进入组合且 400ms 内没有被滚走）的行才真正请求 `/x/web-interface/view`：
+ * 快速滚动时行滚出组合 → 对应 `LaunchedEffect` 被取消 → 取消发生在 [delay] 阶段，请求不会发出。
+ * 目的：减少登录态下每个被组合过的行都真实打一次 view 的请求量，降低 412 风控风险。
+ */
+private const val KIND_PREFETCH_DEBOUNCE_MS = 400L
 
 @Composable
 fun SearchScreen(
@@ -312,8 +322,13 @@ fun SearchScreen(
                 else -> items(count = results.size, key = { idx -> results[idx].key }) { idx ->
                     val track = results[idx]
                     val resolving = resolvingKey == track.key
-                    // 只有滚动到可见（被组合）的行才会触发类型解析；结果来自 24h 缓存 + in-flight 去重。
-                    LaunchedEffect(track.bvid) { ensureVideoKind(track.bvid) }
+                    // 只对停留可见的行预请求：先等 KIND_PREFETCH_DEBOUNCE_MS，滚动离开时协程取消 → 不请求。
+                    // 已 known 的行直接返回，不白等 400ms。
+                    LaunchedEffect(track.bvid) {
+                        if (searchState.knownCollections.containsKey(track.bvid)) return@LaunchedEffect
+                        delay(KIND_PREFETCH_DEBOUNCE_MS)
+                        ensureVideoKind(track.bvid)
+                    }
                     TrackRow(
                         track = track,
                         isCurrent = playback.track?.key == track.key,
