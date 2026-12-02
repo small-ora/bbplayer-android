@@ -13,6 +13,7 @@ import com.bbplayer.android.core.model.SearchPage
 import com.bbplayer.android.core.model.Track
 import com.bbplayer.android.core.model.VideoCollection
 import com.bbplayer.android.core.model.VideoCollectionKind
+import com.bbplayer.android.core.model.VideoKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -194,6 +195,19 @@ class BiliMusicRepository internal constructor(
         val expected = BiliMapper.seasonEpisodeCount(view)
         if (collection.tracks.size >= expected) return@result collection
         appendSeasonArchives(view, collection)
+    }
+
+    /**
+     * 轻量「视频类型」判定：只发一次 `view`（走 [BiliApi] 既有缓存/节流），
+     * **不做 season 兜底分页**，也不复用 [getVideoCollection]——角标只需要类型，
+     * 不需要把 season 的所有曲目补齐（每个搜索结果行都会调用，必须便宜）。
+     *
+     * 判定规则与 [getVideoCollection] 完全一致（season 优先，其次多 P，其余单集）：
+     * 正常视频返回 `success(kind)`（含 [VideoKind.SINGLE]）；空 bvid / 接口失败返回 `Result.failure`。
+     */
+    override suspend fun getVideoKind(bvid: String): Result<VideoKind?> = result<VideoKind?> {
+        val safeBvid = requireBvid(bvid)
+        BiliMapper.videoKind(api.getObject("/x/web-interface/view", mapOf("bvid" to safeBvid)))
     }
 
     // ------------------------------------------------------------ 内部实现

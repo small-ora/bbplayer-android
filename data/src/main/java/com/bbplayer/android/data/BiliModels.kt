@@ -7,6 +7,7 @@ import com.bbplayer.android.core.model.SearchPage
 import com.bbplayer.android.core.model.Track
 import com.bbplayer.android.core.model.VideoCollection
 import com.bbplayer.android.core.model.VideoCollectionKind
+import com.bbplayer.android.core.model.VideoKind
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -113,38 +114,65 @@ internal object BiliMapper {
     // ------------------------------------------------------------ 视频合集
 
     /**
-     * `view` 接口 → 可当作歌单播放的「合集」。
+     * 轻量「视频类型」判定（纯函数，不发请求）：只读 `view` 内字段，供搜索结果角标等
+     * 只需要类型、不需要曲目列表的场景使用。
      *
-     * 判定顺序（SPEC：两者都有时优先 season）：
-     * 1. 存在 `ugc_season` 且（view 内有效 episodes > 1 或 `ep_count` 声明 > 1）→ [VideoCollectionKind.SEASON]。
-     *    view 内的 episodes 可能被接口截断到 0/1 条，此时返回的 SEASON `tracks` 可能不足 2 条，
-     *    由仓储走 `seasons_archives_list` 兜底分页补全；
-     * 2. 否则 `pages[]` > 1 → [VideoCollectionKind.MULTI_PAGE]；
-     * 3. 否则 null（普通单视频，由调用方按原有逻辑播放）。
+     * 判定顺序与 [videoCollection] **完全一致**（SPEC：两者都有时优先 season）：
+     * 1. 存在 `ugc_season` 且（view 内有效 episodes 去空去重 > 1 或 `ep_count` 声明 > 1）→ [VideoKind.SEASON]。
+     *    view 内的 episodes 可能被接口截断到 0/1 条，此时仍是 SEASON（由仓储兜底补全）；
+     * 2. 否则有效 `pages[]` > 1 → [VideoKind.MULTI_PAGE]；
+     * 3. 否则 [VideoKind.SINGLE]。
+     *
+     * pages 的计数复用 [videoPages] 的过滤规则（缺 `cid` 的脏分 P 不计入），
+     * 从而保证 `videoKind(view) != SINGLE` 与 `videoCollection(view) != null` 恒等价
+     * （角标判定与点击解析不会互相矛盾）。
      */
-    fun videoCollection(view: JsonObject): VideoCollection? {
+    fun videoKind(view: JsonObject): VideoKind {
         val season = view.objOrNull("ugc_season")
-        if (season != null) {
-            val tracks = seasonTracks(season)
-            // 截断到 0/1 集也要能识别：只要 ep_count 声明是多集合集，就交给仓储兜底补全。
-            if (tracks.size > 1 || seasonEpisodeCount(view) > 1) {
-                val ownerName = HtmlText.clean(view.objOrNull("owner")?.strOrNull("name"))
-                    .ifBlank { tracks.firstOrNull()?.uploader.orEmpty() }
-                return VideoCollection(
-                    bvid = view.strOrNull("bvid")?.trim().orEmpty(),
-                    title = HtmlText.clean(season.strOrNull("title"))
-                        .ifBlank { HtmlText.clean(view.strOrNull("title")) },
-                    uploader = ownerName,
-                    coverUrl = normalizeImage(season.strOrNull("cover"))
-                        .ifBlank { normalizeImage(view.strOrNull("pic")) },
-                    kind = VideoCollectionKind.SEASON,
-                    tracks = tracks,
-                )
-            }
+        // 截断到 0/1 集也要能识别：只要 ep_count 声明是多集合集，就判为 SEASON。
+        if (season != null && (seasonTracks(season).size > 1 || seasonEpisodeCount(view) > 1)) {
+            return VideoKind.SEASON
         }
+        return if (videoPages(view).size > 1) VideoKind.MULTI_PAGE else VideoKind.SINGLE
+    }
 
+    /**
+     * `view` 接口 → 可当作歌单播放的「合集」；普通单视频返回 null。
+     *
+     * 分支完全由 [videoKind] 决定（season 优先于多 P，保证与角标判定一致）：
+     * - [VideoKind.SEASON]：`tracks` 为展平后的 episodes；view 内 episodes 可能被接口截断到
+     *   0/1 条，此时仍返回 SEASON（`tracks` 可能不足 2 条），由仓储走 `seasons_archives_list`
+     *   兜底分页补全；mapper 仅做解析，[VideoCollection.partial] 保持默认 false；
+     * - [VideoKind.MULTI_PAGE]：每 P 一个 Track；
+     * - [VideoKind.SINGLE]：null（由调用方按原有逻辑播放）。
+     */
+    fun videoCollection(view: JsonObject): VideoCollection? = when (videoKind(view)) {
+        VideoKind.SINGLE -> null
+        VideoKind.MULTI_PAGE -> multiPageCollection(view)
+        VideoKind.SEASON -> seasonCollection(view)
+    }
+
+    /** season → SEASON 合集（[videoKind] 已保证 `ugc_season` 存在且判定为多集）。 */
+    private fun seasonCollection(view: JsonObject): VideoCollection? {
+        val season = view.objOrNull("ugc_season") ?: return null
+        val tracks = seasonTracks(season)
+        val ownerName = HtmlText.clean(view.objOrNull("owner")?.strOrNull("name"))
+            .ifBlank { tracks.firstOrNull()?.uploader.orEmpty() }
+        return VideoCollection(
+            bvid = view.strOrNull("bvid")?.trim().orEmpty(),
+            title = HtmlText.clean(season.strOrNull("title"))
+                .ifBlank { HtmlText.clean(view.strOrNull("title")) },
+            uploader = ownerName,
+            coverUrl = normalizeImage(season.strOrNull("cover"))
+                .ifBlank { normalizeImage(view.strOrNull("pic")) },
+            kind = VideoCollectionKind.SEASON,
+            tracks = tracks,
+        )
+    }
+
+    /** 多 P view → MULTI_PAGE 合集（[videoKind] 已保证有效 pages > 1）。 */
+    private fun multiPageCollection(view: JsonObject): VideoCollection {
         val pages = videoPages(view)
-        if (pages.size < 2) return null
         val base = viewTrack(view)
         return VideoCollection(
             bvid = base.bvid,
