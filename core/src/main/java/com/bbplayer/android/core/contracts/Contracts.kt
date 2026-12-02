@@ -15,6 +15,7 @@ import com.bbplayer.android.core.model.SearchPage
 import com.bbplayer.android.core.model.ThemeMode
 import com.bbplayer.android.core.model.Track
 import com.bbplayer.android.core.model.VideoCollection
+import com.bbplayer.android.core.model.VideoKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -42,6 +43,17 @@ interface MusicRepository {
      * 默认返回 `null`，保证既有测试假实现（playback/data）无需改动即可编译。
      */
     suspend fun getVideoCollection(bvid: String): Result<VideoCollection?> = Result.success(null)
+
+    /**
+     * 轻量「视频类型」判定（搜索结果行角标用）：多 P 视频 / season 合集 / 单集。
+     *
+     * 只读一次 `/x/web-interface/view`（24h 缓存），**不做** season 兜底分页，因此比
+     * [getVideoCollection] 便宜；判定规则与 [getVideoCollection] 完全一致（season 优先）。
+     *
+     * 正常视频返回 `success(kind)`（含 `SINGLE`）；请求/参数错误返回 `Result.failure`。
+     * 默认返回 `null`（未知），保证既有测试假实现无需改动即可编译；UI 视 `null` 为「不显示角标」。
+     */
+    suspend fun getVideoKind(bvid: String): Result<VideoKind?> = Result.success(null)
 
     /** Resolve a fresh (possibly expiring) audio stream URL for a track. */
     suspend fun getAudioStream(track: Track, quality: AudioQuality? = null): Result<AudioStream>
