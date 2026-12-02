@@ -1,3 +1,5 @@
+> 归档说明：本 SPEC 原冻结于 `.ai/search-badge-restore/SPEC.md`（commit `10f15c2`，冻结后内容未改），随 v0.12.1 发布归档到 `docs/reference/features/`。
+
 # SPEC: 搜索结果「合集」角标 + 返回恢复搜索状态（v1）
 
 - 任务来源：用户消息 2026-12-02（两个优化）
